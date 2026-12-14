@@ -25,7 +25,7 @@ The dataset from the previous paper '''Rafaï, I., Davin-Casalena, B., Dubois, D
 | `patience_r` | Numeric score | Amount invested in the later date in the temporal investment game (second decision). | Subgroup analysis: 30 or below (least patient) versus above 30 (most patient). |
 
 
-## Variables constructed in the R Markdown analysis
+## Variables constructed for the analysis
 
 | Derived variable | Definition | Interpretation |
 |---|---|---|
