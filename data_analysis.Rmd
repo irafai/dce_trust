@@ -1,0 +1,548 @@
+---
+title: "Analysis for Confidence without acceptance for artificial intelligence in
+predictive medical testing"
+authors: "Renaud Bourlès, Izabela Jelovac, Ismaël Rafaï, and Bruno Ventelou"
+date: '2026-12-11'
+output: 
+  html_document:
+    toc: true
+    toc_depth: 5
+    toc_float: 
+      collapsed: true
+    numbers_sections: true
+
+---
+
+This document reproduces the choice-model estimates and subgroup analyses
+reported in the manuscript and supplementary information.
+
+```{r setup, include=FALSE}
+knitr::opts_knit$set(root.dir = normalizePath("."))
+library(survival)
+```
+
+# Data and estimation
+
+## Prepare the choice data
+Import the data and define the prevalence rate to 7% (communicated to participants)
+
+```{r data}
+DCE_data <- read.csv("DCE_data.csv")
+prevalence <- 0.07
+
+DCE_data$AI_all <- DCE_data$AI + DCE_data$AIplus
+DCE_data$a0 <- DCE_data$ALT
+DCE_data$a1 <- DCE_data$Sensitivity * prevalence
+DCE_data$a2 <- (1 - DCE_data$Specificity) * (1 - prevalence)
+DCE_data$a3 <- DCE_data$AI_all
+DCE_data$a4 <- DCE_data$AIplus
+DCE_data$a5 <- DCE_data$Price
+DCE_data$a6 <- DCE_data$a1 * DCE_data$AI_all
+DCE_data$a7 <- DCE_data$a2 * DCE_data$AI_all
+DCE_data$c0 <- as.integer(DCE_data$Lecture == 0)
+DCE_data$c2 <- as.integer(DCE_data$Lecture == 2)
+DCE_data$c3 <- as.integer(DCE_data$Lecture == 3)
+
+respondents <- DCE_data[!duplicated(DCE_data$ID), ]
+```
+
+## Estimate the imperfect- and perfect-confidence models
+
+The perfect-confidence model is nested in the technology-specific
+imperfect-confidence model.
+
+```{r models}
+imperfect_model <- clogit(
+  choice ~ a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 +
+    c0 + c2 + c3 + strata(STR),
+  data = DCE_data
+)
+
+perfect_model <- clogit(
+  choice ~ a0 + a1 + a2 + a3 + a4 + a5 +
+    c0 + c2 + c3 + strata(STR),
+  data = DCE_data
+)
+```
+
+# Results
+
+## Relative confidence and aversion to AI — Table 1
+
+The delta method below supplies standard errors and 95% confidence intervals
+for functions of the estimated model coefficients.
+
+```{r main-table}
+delta_result <- function(model, expression) {
+  result <- car::deltaMethod(
+    model,
+    expression,
+    parameterNames = names(coef(model))
+  )
+
+  c(
+    estimate = result[1, "Estimate"],
+    se = result[1, "SE"],
+    lower = result[1, "2.5 %"],
+    upper = result[1, "97.5 %"]
+  )
+}
+
+get_ai_aversion <- function(model, mu) {
+  delta_result(
+    model,
+    sprintf(
+      "(-a3 - (1 - %.17g) * %.17g * a6 - %.17g * (1 - %.17g) * a7) / (-a5)",
+      mu, prevalence, mu, prevalence
+    )
+  )
+}
+
+imperfect_estimates <- rbind(
+  gamma_AI_beta = delta_result(imperfect_model, "1 + a6 / a1"),
+  gamma_AI_alpha = delta_result(imperfect_model, "1 + a7 / a2"),
+  AIplus_cost = delta_result(imperfect_model, "a4 / a5")
+)
+perfect_ai_aversion <- delta_result(perfect_model, "a3 / a5")
+perfect_ai_plus_cost <- delta_result(perfect_model, "a4 / a5")
+
+main_table <- rbind(
+  data.frame(
+    quantity = c(
+      "Relative confidence in announced sensitivity",
+      "Relative confidence in announced specificity"
+    ),
+    estimate = imperfect_estimates[
+      c("gamma_AI_beta", "gamma_AI_alpha"), "estimate"
+    ],
+    lower_95 = imperfect_estimates[
+      c("gamma_AI_beta", "gamma_AI_alpha"), "lower"
+    ],
+    upper_95 = imperfect_estimates[
+      c("gamma_AI_beta", "gamma_AI_alpha"), "upper"
+    ]
+  ),
+  data.frame(
+    quantity = c(
+      "AI aversion, equal confidence",
+      "AI aversion, technology-specific confidence, mu = 0.4",
+      "AI aversion, technology-specific confidence, mu = 0.5",
+      "AI aversion, technology-specific confidence, mu = 1"
+    ),
+    estimate = c(
+      perfect_ai_aversion["estimate"],
+      get_ai_aversion(imperfect_model, 0.4)["estimate"],
+      get_ai_aversion(imperfect_model, 0.5)["estimate"],
+      get_ai_aversion(imperfect_model, 1)["estimate"]
+    ),
+    lower_95 = c(
+      perfect_ai_aversion["lower"],
+      get_ai_aversion(imperfect_model, 0.4)["lower"],
+      get_ai_aversion(imperfect_model, 0.5)["lower"],
+      get_ai_aversion(imperfect_model, 1)["lower"]
+    ),
+    upper_95 = c(
+      perfect_ai_aversion["upper"],
+      get_ai_aversion(imperfect_model, 0.4)["upper"],
+      get_ai_aversion(imperfect_model, 0.5)["upper"],
+      get_ai_aversion(imperfect_model, 1)["upper"]
+    )
+  ),
+  data.frame(
+    quantity = c(
+      "Additional cost of lifestyle and consumption data, technology-specific confidence",
+      "Additional cost of lifestyle and consumption data, equal confidence"
+    ),
+    estimate = c(
+      imperfect_estimates["AIplus_cost", "estimate"],
+      perfect_ai_plus_cost["estimate"]
+    ),
+    lower_95 = c(
+      imperfect_estimates["AIplus_cost", "lower"],
+      perfect_ai_plus_cost["lower"]
+    ),
+    upper_95 = c(
+      imperfect_estimates["AIplus_cost", "upper"],
+      perfect_ai_plus_cost["upper"]
+    )
+  )
+)
+
+main_table[c("estimate", "lower_95", "upper_95")] <- lapply(
+  main_table[c("estimate", "lower_95", "upper_95")],
+  formatC,
+  digits = 3,
+  format = "f"
+)
+knitr::kable(main_table, caption = "Main text Table 1")
+```
+
+## Comparison of confidence models
+
+The likelihood-ratio test compares technology-specific confidence with equal
+confidence across technologies. The Wald test compares the sensitivity and
+specificity confidence ratios.
+
+```{r model-comparison}
+lr_statistic <- 2 * (imperfect_model$loglik[2] - perfect_model$loglik[2])
+lr_test <- data.frame(
+  statistic = lr_statistic,
+  df = 2L,
+  p_value = pchisq(lr_statistic, df = 2, lower.tail = FALSE)
+)
+lr_test[] <- lapply(lr_test, formatC, digits = 3, format = "f")
+knitr::kable(lr_test, caption = "Likelihood-ratio test")
+
+confidence_ratio_difference <- delta_result(
+  imperfect_model,
+  "a6 / a1 - a7 / a2"
+)
+wald_test <- data.frame(
+  statistic = (
+    confidence_ratio_difference["estimate"] /
+      confidence_ratio_difference["se"]
+  )^2,
+  df = 1L
+)
+wald_test$p_value <- pchisq(wald_test$statistic, df = 1, lower.tail = FALSE)
+wald_test[] <- lapply(wald_test, formatC, digits = 3, format = "f")
+knitr::kable(wald_test, caption = "Wald test")
+```
+
+## AI aversion over pessimism — Figure 2
+
+```{r figure-2, fig.width=11.67, fig.height=6.5, dpi=144}
+mu_grid <- seq(0.4, 1, length.out = 101)
+ai_aversion_with_doubt <- (
+  -coef(imperfect_model)["a3"] -
+    (1 - mu_grid) * prevalence * coef(imperfect_model)["a6"] -
+    mu_grid * (1 - prevalence) * coef(imperfect_model)["a7"]
+) / -coef(imperfect_model)["a5"]
+ai_aversion_without_doubt <- rep(
+  coef(perfect_model)["a3"] / coef(perfect_model)["a5"],
+  length(mu_grid)
+)
+
+par(mar = c(4.5, 4.5, 1, 1))
+plot(
+  mu_grid, ai_aversion_with_doubt,
+  type = "l", lty = 1, lwd = 2,
+  xlim = c(0.4, 1), ylim = c(30, 100),
+  xlab = expression(mu), ylab = "",
+  xaxt = "n", yaxt = "n", xaxs = "i", yaxs = "i"
+)
+axis(1, at = seq(0.4, 1, by = 0.1))
+axis(2, at = seq(30, 100, by = 10), las = 1)
+axis(3, at = seq(0.4, 1, by = 0.1), labels = FALSE)
+axis(4, at = seq(30, 100, by = 10), labels = FALSE)
+box()
+lines(mu_grid, ai_aversion_without_doubt, lty = 2, lwd = 2)
+legend(
+  "topleft",
+  legend = c(
+    expression((C[AI] - C[bio])~"with doubt"),
+    expression((C[AI] - C[bio])~"without doubt")
+  ),
+  lty = c(1, 2), lwd = 2, bty = "n"
+)
+```
+
+# Supplementary information
+
+## Supplementary Table 1 — Full model estimates
+
+```{r supplementary-table-1}
+format_p_value <- function(p) {
+  ifelse(p < 0.001, "<0.001", formatC(p, digits = 3, format = "f"))
+}
+
+model_estimates <- function(model) {
+  model_summary <- summary(model)
+  coefficients <- model_summary$coefficients
+  confidence_intervals <- confint(model)
+  estimates <- data.frame(
+    term = rownames(coefficients),
+    estimate = formatC(coefficients[, "coef"], digits = 3, format = "f"),
+    standard_error = formatC(
+      coefficients[, "se(coef)"], digits = 3, format = "f"
+    ),
+    z_value = formatC(coefficients[, "z"], digits = 3, format = "f"),
+    p_value = format_p_value(coefficients[, "Pr(>|z|)"]),
+    lower_95 = formatC(confidence_intervals[, 1], digits = 3, format = "f"),
+    upper_95 = formatC(confidence_intervals[, 2], digits = 3, format = "f"),
+    row.names = NULL
+  )
+  estimates
+}
+
+knitr::kable(
+  model_estimates(imperfect_model),
+  col.names = c("Term", "Estimate", "SE", "z", "p-value", "95% CI lower", "95% CI upper"),
+  caption = "Imperfect-confidence model"
+)
+knitr::kable(
+  model_estimates(perfect_model),
+  col.names = c("Term", "Estimate", "SE", "z", "p-value", "95% CI lower", "95% CI upper"),
+  caption = "Perfect-confidence model"
+)
+```
+
+## Supplementary Table 2 — Monetary parameters
+
+```{r supplementary-table-2}
+table_s2 <- rbind(
+  gamma_bio_beta_times_delta_s_minus_e =
+    delta_result(imperfect_model, "a1 / (-a5)"),
+  gamma_bio_alpha_times_e = delta_result(imperfect_model, "a2 / a5"),
+  AI_aversion_mu_0.4 = get_ai_aversion(imperfect_model, 0.4),
+  AI_aversion_mu_0.5 = get_ai_aversion(imperfect_model, 0.5),
+  AI_aversion_mu_1 = get_ai_aversion(imperfect_model, 1),
+  AIplus_cost_imperfect = delta_result(imperfect_model, "a4 / a5"),
+  AI_aversion_equal_confidence = perfect_ai_aversion,
+  AIplus_cost_equal_confidence = perfect_ai_plus_cost
+)
+table_s2 <- as.data.frame(table_s2)
+table_s2[] <- lapply(table_s2, formatC, digits = 3, format = "f")
+knitr::kable(table_s2, caption = "Supplementary Table 2")
+```
+
+## Supplementary Note 2 — Lottery decisions
+
+### Supplementary Table 3 — Investment by lottery group
+
+```{r supplementary-table-3}
+respondents$ambiguity_profile <- "Same amount"
+respondents$ambiguity_profile[respondents$Risk_r > respondents$Amb] <-
+  "Invest less when unknown"
+respondents$ambiguity_profile[respondents$Risk_r < respondents$Amb] <-
+  "Invest more when unknown"
+respondents$known_investment_group <- ifelse(
+  respondents$Risk_r == 0,
+  "€0",
+  ifelse(respondents$Risk_r == 20, "€20", "€2 to €18")
+)
+
+lottery_count_matrix <- table(
+  factor(
+    respondents$known_investment_group,
+    levels = c("€0", "€2 to €18", "€20")
+  ),
+  factor(
+    respondents$ambiguity_profile,
+    levels = c(
+      "Invest less when unknown",
+      "Invest more when unknown",
+      "Same amount"
+    )
+  )
+)
+table_s3 <- data.frame(
+  known_investment = c("All respondents", rownames(lottery_count_matrix)),
+  N = c(nrow(respondents), rowSums(lottery_count_matrix)),
+  invest_less = c(
+    sum(respondents$ambiguity_profile == "Invest less when unknown"),
+    lottery_count_matrix[, "Invest less when unknown"]
+  ),
+  invest_more = c(
+    sum(respondents$ambiguity_profile == "Invest more when unknown"),
+    lottery_count_matrix[, "Invest more when unknown"]
+  ),
+  same_amount = c(
+    sum(respondents$ambiguity_profile == "Same amount"),
+    lottery_count_matrix[, "Same amount"]
+  ),
+  row.names = NULL
+)
+knitr::kable(table_s3, caption = "Supplementary Table 3")
+```
+
+### Supplementary Table 4 — Estimates by lottery group
+
+```{r supplementary-table-4}
+estimate_confidence_metrics <- function(model, prevalence, mu) {
+  expressions <- c(
+    gamma_AI_beta = "1 + a6 / a1",
+    gamma_AI_alpha = "1 + a7 / a2",
+    AI_aversion = sprintf(
+      "(-a3 - (1 - %.17g) * %.17g * a6 - %.17g * (1 - %.17g) * a7) / (-a5)",
+      mu, prevalence, mu, prevalence
+    ),
+    AIplus_cost = "a4 / a5"
+  )
+  do.call(rbind, lapply(expressions, function(expression) {
+    delta_result(model, expression)
+  }))
+}
+
+compare_independent_estimates <- function(estimate_a, estimate_b) {
+  difference <- estimate_a["estimate"] - estimate_b["estimate"]
+  standard_error <- sqrt(estimate_a["se"]^2 + estimate_b["se"]^2)
+  c(
+    difference = unname(difference),
+    se_difference = unname(standard_error),
+    p_value = unname(2 * pnorm(-abs(difference / standard_error)))
+  )
+}
+
+fit_group_metrics <- function(data, prevalence, mu) {
+  model <- clogit(
+    choice ~ a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 +
+      c0 + c2 + c3 + strata(STR),
+    data = data
+  )
+  list(
+    model = model,
+    metrics = estimate_confidence_metrics(model, prevalence, mu)
+  )
+}
+
+lottery_groups <- c(
+  "Invest less when unknown",
+  "Invest more when unknown",
+  "Same amount"
+)
+table_s4_estimates <- lapply(lottery_groups, function(group) {
+  group_data <- DCE_data[
+    respondents$ambiguity_profile[match(DCE_data$ID, respondents$ID)] == group,
+  ]
+  fit_group_metrics(group_data, prevalence, mu = 0.5)$metrics
+})
+names(table_s4_estimates) <- lottery_groups
+reference_s4 <- table_s4_estimates[["Same amount"]]
+table_s4 <- do.call(rbind, lapply(lottery_groups, function(group) {
+  metrics <- table_s4_estimates[[group]]
+  comparisons <- do.call(rbind, lapply(rownames(metrics), function(metric) {
+    compare_independent_estimates(metrics[metric, ], reference_s4[metric, ])
+  }))
+  data.frame(
+    lottery_group = group,
+    quantity = rownames(metrics),
+    estimate = metrics[, "estimate"],
+    se = metrics[, "se"],
+    p_vs_same_amount = if (group == "Same amount") {
+      NA_real_
+    } else {
+      comparisons[, "p_value"]
+    },
+    row.names = NULL
+  )
+}))
+table_s4$estimate <- formatC(table_s4$estimate, digits = 3, format = "f")
+table_s4$se <- formatC(table_s4$se, digits = 3, format = "f")
+table_s4$p_vs_same_amount <- format_p_value(table_s4$p_vs_same_amount)
+table_s4$p_vs_same_amount[is.na(table_s4$p_vs_same_amount)] <- ""
+knitr::kable(table_s4, caption = "Supplementary Table 4")
+```
+
+## Supplementary Note 3 — Heterogeneity
+
+### Supplementary Table 5 — Estimates by respondent subgroup
+
+```{r supplementary-table-5, results='asis'}
+subgroup_definitions <- list(
+  Age_below_55 = respondents$age < 55,
+  Age_55_or_more = respondents$age >= 55,
+  CRT_low = respondents$CRT < 2,
+  CRT_high = respondents$CRT >= 2,
+  Revealed_risk_below_10 = respondents$Risk_r < 10,
+  Revealed_risk_10_or_more = respondents$Risk_r >= 10,
+  Least_patient = respondents$patience_r <= 30,
+  Most_patient = respondents$patience_r > 30
+)
+subgroup_models <- lapply(subgroup_definitions, function(in_group) {
+  selected_ids <- respondents$ID[in_group]
+  fit_group_metrics(
+    DCE_data[DCE_data$ID %in% selected_ids, ],
+    prevalence,
+    mu = 0.5
+  )
+})
+table_s5_estimates <- do.call(rbind, lapply(names(subgroup_models), function(group) {
+  metrics <- subgroup_models[[group]]$metrics
+  data.frame(
+    subgroup = group,
+    quantity = rownames(metrics),
+    N = sum(subgroup_definitions[[group]]),
+    estimate = metrics[, "estimate"],
+    se = metrics[, "se"],
+    row.names = NULL
+  )
+}))
+subgroup_pairs <- list(
+  Age = c("Below 55" = "Age_below_55", "55 or more" = "Age_55_or_more"),
+  `Cognitive reflection test` = c(
+    "Low score" = "CRT_low", "High score" = "CRT_high"
+  ),
+  `Revealed risk taking` = c(
+    "Below €10" = "Revealed_risk_below_10",
+    "€10 or more" = "Revealed_risk_10_or_more"
+  ),
+  `Revealed patience` = c(
+    "Least patient" = "Least_patient", "Most patient" = "Most_patient"
+  )
+)
+
+format_group_estimate <- function(metrics, quantity) {
+  paste0(
+    formatC(metrics[quantity, "estimate"], digits = 3, format = "f"),
+    " (",
+    formatC(metrics[quantity, "se"], digits = 3, format = "f"),
+    ")"
+  )
+}
+
+for (comparison in names(subgroup_pairs)) {
+  pair <- subgroup_pairs[[comparison]]
+  pair_metrics <- lapply(pair, function(group) subgroup_models[[group]]$metrics)
+  names(pair_metrics) <- names(pair)
+  p_values <- vapply(
+    rownames(pair_metrics[[1]]),
+    function(quantity) {
+      compare_independent_estimates(
+        pair_metrics[[1]][quantity, ],
+        pair_metrics[[2]][quantity, ]
+      )["p_value"]
+    },
+    numeric(1)
+  )
+  table_pair <- data.frame(
+    Group = c(names(pair), "p-value"),
+    N = c(
+      table_s5_estimates$N[match(unname(pair), table_s5_estimates$subgroup)],
+      ""
+    ),
+    `Relative confidence in sensitivity` = c(
+      vapply(pair_metrics, format_group_estimate, character(1),
+        quantity = "gamma_AI_beta"
+      ),
+      format_p_value(p_values["gamma_AI_beta"])
+    ),
+    `Relative confidence in specificity` = c(
+      vapply(pair_metrics, format_group_estimate, character(1),
+        quantity = "gamma_AI_alpha"
+      ),
+      format_p_value(p_values["gamma_AI_alpha"])
+    ),
+    `AI aversion (mu = 0.5)` = c(
+      vapply(pair_metrics, format_group_estimate, character(1),
+        quantity = "AI_aversion"
+      ),
+      format_p_value(p_values["AI_aversion"])
+    ),
+    `Additional cost of AI+` = c(
+      vapply(pair_metrics, format_group_estimate, character(1),
+        quantity = "AIplus_cost"
+      ),
+      format_p_value(p_values["AIplus_cost"])
+    ),
+    check.names = FALSE,
+    row.names = NULL
+  )
+  table_pair$N <- as.character(table_pair$N)
+  cat(knitr::kable(
+    table_pair,
+    caption = paste("Supplementary Table 5:", comparison)
+  ), sep = "\n")
+  cat("\n\n")
+}
+```
